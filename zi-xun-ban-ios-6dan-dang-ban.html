@@ -1,0 +1,1405 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no" />
+<!-- iOS 6 home-screen full screen: Share -> Add to Home Screen -->
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="format-detection" content="telephone=no" />
+<link rel="icon" href="data:," />
+<title>資訊板 iOS 6單檔版</title>
+<!--
+  資訊板 iOS 6 單檔版 — one self-contained HTML file.
+  Deliberately period-basic so an iOS 6 Safari can run it directly from a
+  file link, with no server and no shell around it:
+  - Pure ES5 JavaScript (var/function/string concatenation only).
+    No modules, no fetch, no Promise, no Intl.
+  - Lunar dates computed offline from a built-in month-start table
+    (2024-2036, leap months included): iOS 6 cannot make a TLS
+    connection to data.weather.gov.hk, so nothing essential may
+    depend on it.
+  - Kwun Tong weather by XMLHttpRequest: Hong Kong Observatory API
+    first; if that connection fails (as on iOS 6), plain-HTTP backup
+    sources (Open-Meteo, then wttr.in, both CORS-enabled); if every
+    live source fails, a labelled built-in HKO snapshot. Retried
+    every 5 minutes and on Refresh.
+  - Almanac （通勝） computed in-file; daily Primary 5 quiz from a built-in
+    bank (60 Chinese + 60 maths) rotated by Hong Kong date.
+  - Bus ETAs (93K/93A/28B at Wo Lok Estate, 3D at Yue Man Square) from
+    the KMB open ETA API (data.etabus.gov.hk), refreshed every minute:
+    HTTPS first, then plain HTTP (the API serves both, CORS-enabled,
+    for iOS 6), then CORS-proxy backups; if all fail the panel says
+    so instead of going blank.
+  - Plain CSS only: floats, px sizes, media queries. No flex/grid/variables.
+  - Hong Kong time by UTC+8 arithmetic, correct whatever the iPad
+    timezone is set to. Weather refreshes every 5 minutes.
+-->
+<style>
+* {
+  -webkit-box-sizing: border-box;
+  box-sizing: border-box;
+}
+html, body {
+  margin: 0;
+  padding: 0;
+  background: #07263f;
+  color: #f5ead6;
+  font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+  -webkit-text-size-adjust: 100%;
+}
+#board {
+  max-width: 1600px;
+  margin: 0 auto;
+  padding: 14px;
+}
+.row { overflow: hidden; }
+.col-left { float: left; width: 51%; }
+.col-right { float: right; width: 47.5%; }
+.panel {
+  background: #0c3a5f;
+  border-radius: 14px;
+  padding: 18px 22px;
+}
+.panel-top { min-height: 452px; position: relative; }
+.amber { color: #f0a13c; }
+.bold { font-weight: bold; }
+
+/* Clock + date + lunar */
+#clock {
+  font-size: 118px;
+  font-weight: bold;
+  line-height: 1;
+  letter-spacing: -2px;
+}
+#clock-ss {
+  font-size: 44px;
+  font-weight: bold;
+  color: #f0a13c;
+  margin-left: 6px;
+  letter-spacing: 0;
+}
+#date-line { font-size: 34px; font-weight: bold; margin-top: 10px; }
+#lunar-line { font-size: 28px; color: #f0a13c; margin-top: 6px; }
+
+/* Almanac （通勝） */
+.almanac-row { margin-top: 20px; }
+.almanac {
+  float: left;
+  width: 48.5%;
+  background: #0a2f4d;
+  border-radius: 10px;
+  padding: 12px 14px;
+  min-height: 196px;
+}
+.almanac-right { float: right; }
+.almanac-title { font-size: 21px; font-weight: bold; }
+.almanac-meta { font-size: 16px; color: #9db8cc; line-height: 1.45; margin-top: 4px; }
+.almanac-yiji { font-size: 19px; line-height: 1.5; margin-top: 6px; }
+.yi-label { color: #7fd8a4; font-weight: bold; }
+.ji-label { color: #ff8a7a; font-weight: bold; }
+.yiji-colon { color: #9db8cc; }
+
+/* Weather */
+#weather-title { font-size: 34px; font-weight: bold; }
+#weather-source { font-size: 16px; font-weight: normal; color: #9db8cc; }
+#temp { float: left; font-size: 110px; font-weight: bold; line-height: 1.05; }
+#temp-unit { font-size: 44px; color: #9db8cc; vertical-align: top; }
+#weather-stats {
+  float: left;
+  margin-left: 30px;
+  padding-top: 16px;
+  font-size: 22px;
+  line-height: 1.55;
+}
+#warnings { clear: both; }
+.warning {
+  border-radius: 10px;
+  padding: 10px 14px;
+  font-size: 24px;
+  font-weight: bold;
+  margin-top: 12px;
+}
+.warning-severe { background: #7a1f1f; color: #ffd9d0; }
+.warning-normal { background: #7a5a12; color: #ffe9b8; }
+#forecast, #tomorrow-forecast { font-size: 26px; line-height: 1.35; margin-top: 14px; }
+#tomorrow-forecast { margin-top: 8px; }
+#weather-empty { font-size: 24px; color: #9db8cc; margin-top: 18px; display: none; }
+#veg-day { font-size: 26px; font-weight: bold; margin-top: 18px; }
+
+/* Bus ETAs */
+.bus-panel { margin-top: 14px; padding: 16px 22px 18px 22px; }
+#bus-title { font-size: 30px; font-weight: bold; }
+#bus-source { font-size: 16px; font-weight: normal; color: #9db8cc; }
+#bus-updated { font-size: 16px; font-weight: normal; color: #9db8cc; }
+.bus-list { margin-top: 12px; }
+.bus-card {
+  float: left;
+  width: 23.8%;
+  margin-left: 1.6%;
+  background: #0a2f4d;
+  border-radius: 10px;
+  padding: 12px 14px;
+  min-height: 132px;
+}
+.bus-card-first { margin-left: 0; }
+.bus-route { font-size: 40px; font-weight: bold; line-height: 1.05; }
+.bus-dest { font-size: 21px; font-weight: bold; color: #f0a13c; margin-left: 8px; }
+.bus-stop { font-size: 16px; color: #9db8cc; margin-top: 2px; }
+.bus-eta { font-size: 21px; margin-top: 10px; line-height: 1.35; }
+.bus-mins { font-size: 30px; font-weight: bold; color: #7fd8a4; }
+.bus-time { color: #f5ead6; }
+.bus-next { font-size: 19px; color: #cfe0ee; margin-top: 5px; line-height: 1.4; }
+.bus-rmk { font-size: 16px; color: #9db8cc; }
+.bus-rmk-final { font-size: 17px; font-weight: bold; color: #ff8a7a; }
+#bus-empty { font-size: 22px; color: #f0a13c; margin-top: 12px; display: none; }
+
+/* Quiz */
+.quiz-row { margin-top: 14px; }
+.quiz-col { float: left; width: 49.25%; }
+.quiz-col-right { float: right; }
+.quiz-panel { min-height: 216px; }
+.pill {
+  display: inline-block;
+  border-radius: 999px;
+  padding: 3px 14px;
+  font-size: 18px;
+  font-weight: bold;
+}
+.pill-chinese { background: #a8e6c3; color: #0b3d24; }
+.pill-maths { background: #f7c948; color: #4a3200; }
+.quiz-topic { font-size: 18px; color: #9db8cc; }
+.quiz-question {
+  font-size: 30px;
+  font-weight: bold;
+  line-height: 1.35;
+  margin-top: 12px;
+  min-height: 82px;
+}
+.answer-btn {
+  background: transparent;
+  border: 2px dashed #f0a13c;
+  border-radius: 10px;
+  color: #f0a13c;
+  font-family: inherit;
+  font-size: 20px;
+  font-weight: bold;
+  padding: 10px 18px;
+  min-height: 44px;
+  cursor: pointer;
+  -webkit-appearance: none;
+}
+.answer-box {
+  background: #052130;
+  border-radius: 10px;
+  color: #b8f0cd;
+  font-size: 22px;
+  line-height: 1.45;
+  padding: 12px 14px;
+}
+.hide-btn {
+  background: transparent;
+  border: 2px dashed #9db8cc;
+  border-radius: 10px;
+  color: #9db8cc;
+  font-family: inherit;
+  font-size: 18px;
+  padding: 8px 16px;
+  min-height: 40px;
+  margin-top: 10px;
+  cursor: pointer;
+  -webkit-appearance: none;
+}
+
+/* Footer */
+#footer {
+  margin-top: 12px;
+  font-size: 16px;
+  color: #9db8cc;
+  overflow: hidden;
+  padding-bottom: 4px;
+}
+#online-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 5px;
+  background: #34d399;
+  margin-right: 7px;
+}
+#footer-status { margin: 0 14px; }
+#refresh-btn, #download-btn {
+  float: right;
+  background: #1d4e73;
+  border: none;
+  border-radius: 999px;
+  color: #f5ead6;
+  font-family: inherit;
+  font-size: 19px;
+  font-weight: bold;
+  padding: 10px 24px;
+  min-height: 44px;
+  cursor: pointer;
+  -webkit-appearance: none;
+}
+#download-btn { margin-right: 10px; display: none; }
+#refresh-btn[disabled] { opacity: 0.6; }
+
+/* Large screens: same board, bigger type */
+@media (min-width: 1400px) {
+  #clock { font-size: 150px; }
+  #clock-ss { font-size: 56px; }
+  #date-line { font-size: 40px; }
+  #lunar-line { font-size: 34px; }
+  #temp { font-size: 140px; }
+  #weather-title { font-size: 42px; }
+  .panel-top { min-height: 540px; }
+  .quiz-question { font-size: 34px; }
+}
+
+/* Portrait iPad and below: stack the two columns */
+@media (max-width: 900px) {
+  .col-left, .col-right { float: none; width: auto; }
+  .col-right { margin-top: 14px; }
+  .panel-top { min-height: 0; }
+  #clock { font-size: 92px; }
+  #clock-ss { font-size: 36px; }
+  #temp { font-size: 92px; }
+  #weather-stats { font-size: 20px; margin-left: 22px; }
+  .bus-card { width: 49.2%; margin-left: 1.6%; }
+  .bus-card-first, .bus-card-third { margin-left: 0; }
+  .bus-card-third, .bus-card-fourth { margin-top: 12px; }
+  .quiz-col { float: none; width: auto; }
+  .quiz-col-right { margin-top: 14px; }
+  .quiz-panel { min-height: 0; }
+  .quiz-question { min-height: 0; }
+}
+
+/* Phone width */
+@media (max-width: 560px) {
+  #board { padding: 10px; }
+  .panel { padding: 14px 16px; }
+  #clock { font-size: 66px; letter-spacing: -1px; }
+  #clock-ss { font-size: 28px; }
+  #date-line { font-size: 24px; }
+  #lunar-line { font-size: 20px; }
+  .almanac { float: none; width: auto; min-height: 0; }
+  .almanac-right { margin-top: 10px; }
+  #weather-title { font-size: 26px; }
+  #weather-source { display: block; margin-top: 2px; }
+  #temp { font-size: 76px; }
+  #temp-unit { font-size: 32px; }
+  #weather-stats { font-size: 17px; margin-left: 16px; padding-top: 10px; }
+  .warning { font-size: 19px; }
+  #forecast, #tomorrow-forecast { font-size: 21px; }
+  .bus-panel { padding: 14px 16px; }
+  #bus-title { font-size: 24px; }
+  #bus-source, #bus-updated { display: block; margin-top: 2px; }
+  .bus-card { padding: 10px 12px; min-height: 118px; }
+  .bus-route { font-size: 30px; }
+  .bus-dest { display: block; font-size: 18px; margin-left: 0; margin-top: 2px; }
+  .bus-eta { font-size: 17px; }
+  .bus-mins { font-size: 24px; }
+  .bus-next { font-size: 16px; }
+  #veg-day { font-size: 21px; }
+  .quiz-question { font-size: 24px; }
+  .answer-box { font-size: 19px; }
+  #footer { font-size: 14px; }
+  #refresh-btn, #download-btn { font-size: 16px; padding: 9px 18px; }
+}
+</style>
+</head>
+<body style="background:#07263f">
+<div id="board">
+  <div class="row">
+    <!-- Clock, lunar date and almanac -->
+    <div class="col-left">
+      <div class="panel panel-top">
+        <div id="clock"><span id="clock-hm">--:--</span><span id="clock-ss">:--</span></div>
+        <div id="date-line">&nbsp;</div>
+        <div id="lunar-line">農曆載入中…</div>
+        <div class="row almanac-row">
+          <div class="almanac" id="almanac-today">
+            <div class="almanac-title"><span class="amber">今日</span> <span id="today-lunar"></span></div>
+            <div class="almanac-meta" id="today-meta">通勝載入中…</div>
+            <div class="almanac-yiji" id="today-yi"></div>
+            <div class="almanac-yiji" id="today-ji"></div>
+          </div>
+          <div class="almanac almanac-right" id="almanac-tomorrow">
+            <div class="almanac-title"><span class="amber">聽日</span> <span id="tomorrow-lunar"></span></div>
+            <div class="almanac-meta" id="tomorrow-meta"></div>
+            <div class="almanac-yiji" id="tomorrow-yi"></div>
+            <div class="almanac-yiji" id="tomorrow-ji"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Kwun Tong weather -->
+    <div class="col-right">
+      <div class="panel panel-top">
+        <div id="weather-title">觀塘天氣 <span id="weather-source">香港天文台</span></div>
+        <div id="weather-body">
+          <div class="row">
+            <div id="temp">--<span id="temp-unit">°C</span></div>
+            <div id="weather-stats">
+              <div>濕度 <span class="amber bold" id="humidity">—</span></div>
+              <div>過去一小時雨量 <span class="amber bold" id="rain">—</span></div>
+              <div id="uv-line" style="display:none">紫外線指數 <span class="amber bold" id="uv"></span></div>
+            </div>
+          </div>
+          <div id="warnings"></div>
+          <div id="forecast"></div>
+          <div id="tomorrow-forecast"></div>
+        </div>
+        <div id="weather-empty">載入天氣中…</div>
+        <div id="veg-day"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Bus ETAs: KMB open API, refreshed every minute -->
+  <div class="panel bus-panel">
+    <div id="bus-title">巴士到站 <span id="bus-source">九巴即時到站</span> <span id="bus-updated"></span></div>
+    <div class="row bus-list">
+      <div class="bus-card bus-card-first">
+        <div><span class="bus-route">93K</span><span class="bus-dest">往翠林</span></div>
+        <div class="bus-stop">和樂邨站</div>
+        <div class="bus-eta" id="bus-eta-0">載入中…</div>
+        <div class="bus-next" id="bus-next-0"></div>
+      </div>
+      <div class="bus-card">
+        <div><span class="bus-route">93A</span><span class="bus-dest">往寶林 · 經翠林</span></div>
+        <div class="bus-stop">和樂邨站</div>
+        <div class="bus-eta" id="bus-eta-1">載入中…</div>
+        <div class="bus-next" id="bus-next-1"></div>
+      </div>
+      <div class="bus-card bus-card-third">
+        <div><span class="bus-route">28B</span><span class="bus-dest">往啟晴邨</span></div>
+        <div class="bus-stop">和樂邨站</div>
+        <div class="bus-eta" id="bus-eta-2">載入中…</div>
+        <div class="bus-next" id="bus-next-2"></div>
+      </div>
+      <div class="bus-card bus-card-fourth">
+        <div><span class="bus-route">3D</span><span class="bus-dest">往慈雲山</span></div>
+        <div class="bus-stop">裕民坊總站</div>
+        <div class="bus-eta" id="bus-eta-3">載入中…</div>
+        <div class="bus-next" id="bus-next-3"></div>
+      </div>
+    </div>
+    <div id="bus-empty" role="status">巴士資訊載入唔到，撳「更新」再試。</div>
+  </div>
+
+  <!-- Daily Primary 5 quiz -->
+  <div class="row quiz-row">
+    <div class="quiz-col">
+      <div class="panel quiz-panel">
+        <div><span class="pill pill-chinese">小五中文</span> <span class="quiz-topic" id="chinese-topic"></span></div>
+        <div class="quiz-question" id="chinese-question">每日一題載入中…</div>
+        <div id="chinese-answer-area"></div>
+      </div>
+    </div>
+    <div class="quiz-col quiz-col-right">
+      <div class="panel quiz-panel">
+        <div><span class="pill pill-maths">小五數學</span> <span class="quiz-topic" id="maths-topic"></span></div>
+        <div class="quiz-question" id="maths-question">每日一題載入中…</div>
+        <div id="maths-answer-area"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Footer -->
+  <div id="footer">
+    <span id="online-dot"></span><span id="online-label">已連線</span>
+    <span id="footer-status" role="status"></span>
+    <span>天氣資料：香港天文台 · 巴士資料：九巴</span>
+    <button type="button" id="refresh-btn" aria-label="更新天氣、巴士同資訊板資料">&#8635; 更新</button>
+    <button type="button" id="download-btn" aria-label="下載單檔 HTML 版">下載單檔 HTML</button>
+  </div>
+</div>
+<noscript><p style="padding:14px;font-size:20px">呢個資訊板需要開 JavaScript 先行到。</p></noscript>
+<script>
+/* 資訊板 iOS 6 單檔版 — pure ES5. See the comment in <head>. */
+
+var WEEKDAYS_ZH = ["日", "一", "二", "三", "四", "五", "六"];
+var HKO = "https://data.weather.gov.hk/weatherAPI/opendata";
+
+var boardDate = "";
+var chineseQuestion = "";
+var mathsQuestion = "";
+var chineseAnswer = "";
+var mathsAnswer = "";
+var chineseShown = false;
+var mathsShown = false;
+var weatherLoading = false;
+var hasWeather = false;
+var weatherIsLive = false;
+var lunarCache = {};
+
+function el(id) { return document.getElementById(id); }
+function setText(id, text) { var n = el(id); if (n) n.textContent = text; }
+function setHtml(id, html) { var n = el(id); if (n) n.innerHTML = html; }
+function esc(text) {
+  return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+function pad2(n) { return (n < 10 ? "0" : "") + n; }
+function isObj(v) { return typeof v === "object" && v !== null && !(v instanceof Array); }
+function asArr(v) { return (v instanceof Array) ? v : []; }
+function asStr(v) { return (typeof v === "string" && v.replace(/\s/g, "")) ? v.replace(/^\s+|\s+$/g, "") : null; }
+function asNum(v) {
+  if (typeof v === "number" && isFinite(v)) return v;
+  if (typeof v === "string" && v.replace(/\s/g, "") && isFinite(Number(v))) return Number(v);
+  return null;
+}
+
+/* ------------------------------------------------------------------ */
+/* Hong Kong dates (UTC+8 arithmetic; no Intl on iOS 6)               */
+/* ------------------------------------------------------------------ */
+
+function hkNow() { return new Date(new Date().getTime() + 8 * 60 * 60 * 1000); }
+
+function dateStrOf(d) {
+  return d.getUTCFullYear() + "-" + pad2(d.getUTCMonth() + 1) + "-" + pad2(d.getUTCDate());
+}
+function parseDateStr(s) {
+  var p = s.split("-");
+  return { y: parseInt(p[0], 10), m: parseInt(p[1], 10), d: parseInt(p[2], 10) };
+}
+function addDays(s, n) {
+  var p = parseDateStr(s);
+  return dateStrOf(new Date(Date.UTC(p.y, p.m - 1, p.d + n)));
+}
+function diffDays(from, to) {
+  var a = parseDateStr(from), b = parseDateStr(to);
+  return Math.round((Date.UTC(b.y, b.m - 1, b.d) - Date.UTC(a.y, a.m - 1, a.d)) / 86400000);
+}
+function weekdayOf(s) {
+  var p = parseDateStr(s);
+  return new Date(Date.UTC(p.y, p.m - 1, p.d)).getUTCDay();
+}
+
+function renderClock() {
+  var now = hkNow();
+  setText("clock-hm", pad2(now.getUTCHours()) + ":" + pad2(now.getUTCMinutes()));
+  setText("clock-ss", ":" + pad2(now.getUTCSeconds()));
+  setText("date-line",
+    now.getUTCFullYear() + "年" + (now.getUTCMonth() + 1) + "月" + now.getUTCDate() +
+    "日 星期" + WEEKDAYS_ZH[now.getUTCDay()]);
+  /* Midnight rollover: everything date-keyed moves to the new day. */
+  var today = dateStrOf(now);
+  if (boardDate !== "" && boardDate !== today) {
+    renderDay(today);
+    loadWeather(false);
+    loadBus();
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Almanac （通勝）, computed in-file                                    */
+/* Day ganzhi from the 60-day cycle anchored at the verified           */
+/* 2027-01-01 = 庚辰日； 建除 from the solar-term month branch;          */
+/* 沖煞 from the day branch; 宜/忌 from the traditional 建除十二神 table. */
+/* ------------------------------------------------------------------ */
+
+var STEMS = ["甲", "乙", "丙", "丁", "戊", "己", "庚", "辛", "壬", "癸"];
+var BRANCHES = ["子", "丑", "寅", "卯", "辰", "巳", "午", "未", "申", "酉", "戌", "亥"];
+var ZODIAC = ["鼠", "牛", "虎", "兔", "龍", "蛇", "馬", "羊", "猴", "雞", "狗", "豬"];
+var JIANCHU = ["建", "除", "滿", "平", "定", "執", "破", "危", "成", "收", "開", "閉"];
+var YI_JI = {
+  "建": { yi: ["出行", "赴任", "開市", "交易", "簽約", "祭祀"], ji: ["動土", "安葬", "嫁娶", "入宅"] },
+  "除": { yi: ["祭祀", "祈福", "求醫", "掃舍", "出行", "解除"], ji: ["嫁娶", "入宅", "開市", "安葬"] },
+  "滿": { yi: ["祭祀", "祈福", "開市", "交易", "納財", "嫁娶"], ji: ["動土", "安葬", "出行", "求醫"] },
+  "平": { yi: ["修造", "出行", "嫁娶", "入宅", "安床", "祭祀"], ji: ["開市", "動土", "安葬", "訴訟"] },
+  "定": { yi: ["嫁娶", "祭祀", "祈福", "出行", "入宅", "移徙"], ji: ["開市", "納采", "訂盟", "作灶", "造船"] },
+  "執": { yi: ["祭祀", "祈福", "修造", "捕捉", "簽約", "收帳"], ji: ["嫁娶", "出行", "移徙", "開市"] },
+  "破": { yi: ["求醫", "拆卸", "破屋", "解除"], ji: ["嫁娶", "出行", "開市", "入宅", "安葬"] },
+  "危": { yi: ["祭祀", "祈福", "安床", "修造"], ji: ["出行", "嫁娶", "開市", "動土", "登高"] },
+  "成": { yi: ["嫁娶", "開市", "交易", "入宅", "出行", "簽約"], ji: ["訴訟", "安葬", "動土"] },
+  "收": { yi: ["納財", "收帳", "開市", "交易", "嫁娶", "祭祀"], ji: ["出行", "安葬", "動土"] },
+  "開": { yi: ["開市", "出行", "嫁娶", "入宅", "祭祀", "祈福"], ji: ["安葬", "動土", "訴訟"] },
+  "閉": { yi: ["祭祀", "祈福", "安葬", "修造", "納財"], ji: ["出行", "嫁娶", "開市", "入宅"] }
+};
+var SHA_BY_BRANCH = {
+  "申": "南", "子": "南", "辰": "南",
+  "寅": "北", "午": "北", "戌": "北",
+  "巳": "東", "酉": "東", "丑": "東",
+  "亥": "西", "卯": "西", "未": "西"
+};
+var ANCHOR_DATE = "2027-01-01";
+var ANCHOR_PILLAR = 16; /* 庚辰 */
+
+function pillarName(index) { return STEMS[index % 10] + BRANCHES[index % 12]; }
+
+function monthBranchIndex(date) {
+  var p = parseDateStr(date);
+  /* Sample at Hong Kong noon (04:00 UTC). Meeus low-precision solar
+     longitude, accurate to about 0.01 degrees. */
+  var n = (Date.UTC(p.y, p.m - 1, p.d, 4) - Date.UTC(2000, 0, 1, 12)) / 86400000;
+  var meanLongitude = 280.46 + 0.9856474 * n;
+  var anomaly = ((357.528 + 0.9856003 * n) * Math.PI) / 180;
+  var longitude = (((meanLongitude + 1.915 * Math.sin(anomaly) +
+    0.02 * Math.sin(2 * anomaly)) % 360) + 360) % 360;
+  /* 節 boundaries every 30 degrees from 立春 at 315 degrees; 立春 starts 寅月. */
+  var segment = Math.floor((((longitude - 315) % 360) + 360) % 360 / 30);
+  return (2 + segment) % 12;
+}
+
+function almanacFor(date) {
+  var pillar = ((ANCHOR_PILLAR + diffDays(ANCHOR_DATE, date)) % 60 + 60) % 60;
+  var dayBranch = pillar % 12;
+  var jianchu = JIANCHU[(dayBranch - monthBranchIndex(date) + 12) % 12];
+  /* The clashed pillar is 6 steps back in the 60-cycle （庚辰日沖甲戌）. */
+  var chongPillar = (pillar + 54) % 60;
+  var table = YI_JI[jianchu] || { yi: [], ji: [] };
+  return {
+    ganzhi: pillarName(pillar) + "日",
+    jianchu: jianchu + "日",
+    chong: "沖" + ZODIAC[chongPillar % 12] + "（" + pillarName(chongPillar) + "）",
+    sha: "煞" + (SHA_BY_BRANCH[BRANCHES[dayBranch]] || ""),
+    yi: table.yi,
+    ji: table.ji
+  };
+}
+
+function renderAlmanac(prefix, day) {
+  setHtml(prefix + "-meta",
+    esc(day.ganzhi + " · " + day.jianchu + " · " + day.chong) + "<br />" + esc(day.sha));
+  setHtml(prefix + "-yi",
+    '<span class="yi-label">宜</span><span class="yiji-colon">：</span>' + esc(day.yi.join("、")));
+  setHtml(prefix + "-ji",
+    '<span class="ji-label">忌</span><span class="yiji-colon">：</span>' + esc(day.ji.join("、")));
+}
+
+/* ------------------------------------------------------------------ */
+/* Daily Primary 5 quiz — built-in bank, rotated by Hong Kong date.    */
+/* [topic, question, answer]; maths offset so topics do not march      */
+/* in lockstep with Chinese.                                           */
+/* ------------------------------------------------------------------ */
+
+var CHINESE_BANK = [["中文科 · 成語詞彙", "成語「守株待兔」比喻甚麼？", "比喻死守經驗、不知變通，或妄想不勞而獲。"], ["中文科 · 成語詞彙", "成語「畫蛇添足」比喻甚麼？", "比喻做了多餘的事，反而把事情弄壞。"], ["中文科 · 成語詞彙", "成語「亡羊補牢」比喻甚麼？", "比喻出了問題後及時補救，還不算晚。"], ["中文科 · 成語詞彙", "成語「掩耳盜鈴」比喻甚麼？", "比喻自己欺騙自己。"], ["中文科 · 成語詞彙", "「井底之蛙」比喻甚麼樣的人？", "比喻見識淺窄、眼光短小的人。"], ["中文科 · 成語詞彙", "成語「對牛彈琴」比喻甚麼？", "比喻對不懂道理的人講道理，白費心機。"], ["中文科 · 成語詞彙", "成語「狐假虎威」比喻甚麼？", "比喻仗着別人的勢力欺壓人。"], ["中文科 · 成語詞彙", "成語「刻舟求劍」比喻甚麼？", "比喻不知變通，死守舊方法。"], ["中文科 · 成語詞彙", "成語「杯弓蛇影」比喻甚麼？", "比喻疑神疑鬼，自己嚇自己。"], ["中文科 · 成語詞彙", "成語「拔苗助長」比喻甚麼？", "比喻急於求成，反而壞了事。"], ["中文科 · 成語詞彙", "成語「葉公好龍」比喻甚麼？", "比喻表面上愛好某事物，實際上並非真愛。"], ["中文科 · 成語詞彙", "「塞翁失馬，焉知非福」是甚麼意思？", "禍與福可以互相轉化，壞事可能變成好事。"], ["中文科 · 成語詞彙", "成語「破釜沉舟」比喻甚麼？", "比喻下定決心，不留退路。"], ["中文科 · 成語詞彙", "「胸有成竹」是甚麼意思？", "做事之前已經有完整的打算。"], ["中文科 · 成語詞彙", "「一目十行」形容甚麼？", "形容閱讀速度非常快。"], ["中文科 · 成語詞彙", "「孜孜不倦」形容甚麼？", "形容勤奮努力，不知疲倦。"], ["中文科 · 成語詞彙", "「廢寢忘食」形容甚麼？", "形容專心努力，顧不得吃飯和睡覺。"], ["中文科 · 成語詞彙", "「手不釋卷」形容甚麼？", "形容勤奮好學，書不離手。"], ["中文科 · 成語詞彙", "「三心二意」形容甚麼？", "形容猶豫不定，拿不定主意。"], ["中文科 · 成語詞彙", "「五顏六色」形容甚麼？", "形容顏色繁多。"], ["中文科 · 成語詞彙", "「七上八下」形容甚麼心情？", "形容心神不定，十分不安。"], ["中文科 · 成語詞彙", "「十全十美」是甚麼意思？", "非常完美，沒有缺點。"], ["中文科 · 成語詞彙", "「百發百中」形容甚麼？", "形容射擊或做事每次都成功。"], ["中文科 · 成語詞彙", "「千方百計」是甚麼意思？", "想盡一切辦法。"], ["中文科 · 成語詞彙", "「龍馬精神」形容甚麼？", "形容精神旺盛，充滿活力。"], ["中文科 · 成語詞彙", "成語「虎頭蛇尾」比喻甚麼？", "比喻做事有始無終，起初聲勢大，後來馬虎了事。"], ["中文科 · 成語詞彙", "「馬到成功」是甚麼意思？", "一到就取得成功，多用作祝賀語。"], ["中文科 · 成語詞彙", "成語「魚目混珠」比喻甚麼？", "比喻以假亂真。"], ["中文科 · 成語詞彙", "「鳥語花香」形容甚麼景象？", "形容春天生機勃勃的美好景象。"], ["中文科 · 成語詞彙", "「雞飛狗跳」形容甚麼場面？", "形容場面非常混亂。"], ["中文科 · 詞語運用", "他做事＿＿＿＿，從不馬虎。（填一個成語）", "一絲不苟。"], ["中文科 · 詞語運用", "聽到好消息，他＿＿＿＿地跳了起來。（填一個成語）", "興高采烈。"], ["中文科 · 詞語運用", "比賽快開始了，選手們都＿＿＿＿。（填一個成語）", "躍躍欲試。"], ["中文科 · 量詞", "一＿＿橋（填量詞）", "座。"], ["中文科 · 量詞", "一＿＿眼鏡（填量詞）", "副。"], ["中文科 · 量詞", "一＿＿飛機（填量詞）", "架。"], ["中文科 · 量詞", "一＿＿船（填量詞）", "艘。"], ["中文科 · 量詞", "一＿＿花（填量詞）", "朵。"], ["中文科 · 量詞", "一＿＿馬（填量詞）", "匹。"], ["中文科 · 修辭手法", "「月亮像一個大圓盤」用了甚麼修辭手法？", "比喻。"], ["中文科 · 修辭手法", "「春風輕輕地撫摸着大地」用了甚麼修辭手法？", "擬人。"], ["中文科 · 修辭手法", "「他的聲音大得連屋頂都震動了」用了甚麼修辭手法？", "誇張。"], ["中文科 · 修辭手法", "「這難道不是我們應該做的嗎？」用了甚麼修辭手法？", "反問。"], ["中文科 · 近義詞", "「迅速」的近義詞是甚麼？", "快速（或飛快）。"], ["中文科 · 近義詞", "「漂亮」的近義詞是甚麼？", "美麗。"], ["中文科 · 反義詞", "「寬闊」的反義詞是甚麼？", "狹窄。"], ["中文科 · 反義詞", "「謙虛」的反義詞是甚麼？", "驕傲。"], ["中文科 · 反義詞", "「仔細」的反義詞是甚麼？", "馬虎（或粗心）。"], ["中文科 · 語文知識", "「慢慢＿＿走」應填「的」、「地」還是「得」？", "地（用來修飾動詞）。"], ["中文科 · 語文知識", "「跑＿＿真快」應填「的」、「地」還是「得」？", "得。"], ["中文科 · 語文知識", "「美麗＿＿花朵」應填「的」、「地」還是「得」？", "的。"], ["中文科 · 標點符號", "書名應該用甚麼標點符號？", "書名號《》。"], ["中文科 · 諺語", "「一寸光陰一寸金」是甚麼意思？", "時間非常寶貴，要珍惜。"], ["中文科 · 諺語", "「失敗乃成功之母」是甚麼意思？", "從失敗中吸取教訓，才能成功。"], ["中文科 · 諺語", "「熟能生巧」是甚麼意思？", "練習多了，自然熟練靈巧。"], ["中文科 · 諺語", "「有志者事竟成」是甚麼意思？", "有決心的人，事情終會成功。"], ["中文科 · 歇後語", "歇後語：八仙過海——？", "各顯神通。"], ["中文科 · 歇後語", "歇後語：竹籃打水——？", "一場空。"], ["中文科 · 歇後語", "歇後語：泥菩薩過江——？", "自身難保。"], ["中文科 · 部首", "「湖」字的部首是甚麼？", "水（氵）。"]];
+var MATHS_BANK = [["數學科 · 分數運算", "3/4 ＋ 1/4 ＝ ?", "3/4 ＋ 1/4 ＝ 4/4 ＝ 1。"], ["數學科 · 分數運算", "2/3 ＋ 1/6 ＝ ?", "2/3 ＝ 4/6，4/6 ＋ 1/6 ＝ 5/6。"], ["數學科 · 分數運算", "5/6 － 1/3 ＝ ?", "1/3 ＝ 2/6，5/6 － 2/6 ＝ 3/6 ＝ 1/2。"], ["數學科 · 分數運算", "3/5 × 10 ＝ ?", "3/5 × 10 ＝ 30/5 ＝ 6。"], ["數學科 · 分數運算", "7/8 × 4 ＝ ?", "7/8 × 4 ＝ 28/8 ＝ 3½。"], ["數學科 · 分數運算", "1/2 × 1/3 ＝ ?", "1/2 × 1/3 ＝ 1/6。"], ["數學科 · 分數運算", "4/5 ÷ 2 ＝ ?", "4/5 ÷ 2 ＝ 2/5。"], ["數學科 · 分數運算", "把 12/18 化成最簡分數。", "分子分母同除以 6，得 2/3。"], ["數學科 · 小數運算", "0.6 ＋ 0.35 ＝ ?", "0.6 ＋ 0.35 ＝ 0.95。"], ["數學科 · 小數運算", "2.5 × 4 ＝ ?", "2.5 × 4 ＝ 10。"], ["數學科 · 小數運算", "7.2 ÷ 8 ＝ ?", "7.2 ÷ 8 ＝ 0.9。"], ["數學科 · 小數運算", "0.25 × 0.4 ＝ ?", "0.25 × 0.4 ＝ 0.1。"], ["數學科 · 小數運算", "5.6 － 2.85 ＝ ?", "5.6 － 2.85 ＝ 2.75。"], ["數學科 · 小數運算", "3.14 × 100 ＝ ?", "3.14 × 100 ＝ 314。"], ["數學科 · 小數運算", "45 ÷ 0.5 ＝ ?", "45 ÷ 0.5 ＝ 90。"], ["數學科 · 百分數", "50 的 20% 是多少？", "50 × 20% ＝ 10。"], ["數學科 · 百分數", "80 的 25% 是多少？", "80 × 25% ＝ 20。"], ["數學科 · 百分數", "把 0.75 化成百分數。", "0.75 ＝ 75%。"], ["數學科 · 百分數", "把 40% 化成小數。", "40% ＝ 0.4。"], ["數學科 · 百分數", "一件衫原價 200 元，八折後售價是多少元？", "200 × 80% ＝ 160，售價是 160 元。"], ["數學科 · 百分數", "200 人中有 30% 是女生，女生有多少人？", "200 × 30% ＝ 60，女生有 60 人。"], ["數學科 · 面積", "一個長方形長 12 厘米、闊 5 厘米，面積是多少？", "12 × 5 ＝ 60，面積是 60 平方厘米。"], ["數學科 · 面積", "一個正方形邊長 9 厘米，面積是多少？", "9 × 9 ＝ 81，面積是 81 平方厘米。"], ["數學科 · 面積", "一個平行四邊形底 10 厘米、高 6 厘米，面積是多少？", "10 × 6 ＝ 60，面積是 60 平方厘米。"], ["數學科 · 面積", "一個三角形底 8 厘米、高 5 厘米，面積是多少？", "8 × 5 ÷ 2 ＝ 20，面積是 20 平方厘米。"], ["數學科 · 面積", "一個三角形底 12 厘米、高 7 厘米，面積是多少？", "12 × 7 ÷ 2 ＝ 42，面積是 42 平方厘米。"], ["數學科 · 面積", "一個梯形上底 4 厘米、下底 6 厘米、高 5 厘米，面積是多少？", "(4 ＋ 6) × 5 ÷ 2 ＝ 25，面積是 25 平方厘米。"], ["數學科 · 周界", "一個正方形邊長 7 厘米，周界是多少？", "7 × 4 ＝ 28，周界是 28 厘米。"], ["數學科 · 周界", "一個長方形長 9 厘米、闊 4 厘米，周界是多少？", "(9 ＋ 4) × 2 ＝ 26，周界是 26 厘米。"], ["數學科 · 體積", "一個長方體長 5 厘米、闊 4 厘米、高 3 厘米，體積是多少？", "5 × 4 × 3 ＝ 60，體積是 60 立方厘米。"], ["數學科 · 體積", "一個正方體邊長 4 厘米，體積是多少？", "4 × 4 × 4 ＝ 64，體積是 64 立方厘米。"], ["數學科 · 體積", "一個長方體長 8 厘米、闊 3 厘米、高 2 厘米，體積是多少？", "8 × 3 × 2 ＝ 48，體積是 48 立方厘米。"], ["數學科 · 單位換算", "2.5 公里等於多少米？", "2.5 × 1000 ＝ 2500，2.5 公里等於 2500 米。"], ["數學科 · 單位換算", "3 小時 15 分鐘等於多少分鐘？", "3 × 60 ＋ 15 ＝ 195，等於 195 分鐘。"], ["數學科 · 單位換算", "1.2 升等於多少毫升？", "1.2 × 1000 ＝ 1200，1.2 升等於 1200 毫升。"], ["數學科 · 單位換算", "2 公斤 300 克等於多少克？", "2000 ＋ 300 ＝ 2300，等於 2300 克。"], ["數學科 · 因數和倍數", "寫出 18 的所有因數。", "1、2、3、6、9、18。"], ["數學科 · 因數和倍數", "24 和 36 的最大公因數是多少？", "12。"], ["數學科 · 因數和倍數", "6 和 8 的最小公倍數是多少？", "24。"], ["數學科 · 質數和合數", "9、15、17、21 之中，哪一個是質數？", "17。"], ["數學科 · 質數和合數", "1 至 20 之中有多少個質數？", "8 個（2、3、5、7、11、13、17、19）。"], ["數學科 · 四則運算", "25 × 4 ＋ 36 ＝ ?", "100 ＋ 36 ＝ 136。"], ["數學科 · 四則運算", "144 ÷ 12 ＝ ?", "144 ÷ 12 ＝ 12。"], ["數學科 · 四則運算", "37 ＋ 48 ＋ 63 ＝ ?", "37 ＋ 63 ＝ 100，100 ＋ 48 ＝ 148。"], ["數學科 · 四則運算", "1000 － 375 ＝ ?", "1000 － 375 ＝ 625。"], ["數學科 · 四則運算", "56 × 25 ＝ ?", "56 × 100 ÷ 4 ＝ 1400。"], ["數學科 · 四則運算", "9 × 99 ＝ ?", "9 × 100 － 9 ＝ 891。"], ["數學科 · 應用題", "每本筆記簿 12.5 元，買 4 本共多少元？", "12.5 × 4 ＝ 50，共 50 元。"], ["數學科 · 應用題", "媽媽有 100 元，買了 3 件每件 18 元的玩具，還剩多少元？", "100 － 18 × 3 ＝ 46，還剩 46 元。"], ["數學科 · 分數應用", "一盒餅乾有 24 塊，吃了 1/3，吃了多少塊？", "24 × 1/3 ＝ 8，吃了 8 塊。"], ["數學科 · 分數應用", "一條繩長 15 米，用去 2/5，用去多少米？", "15 × 2/5 ＝ 6，用去 6 米。"], ["數學科 · 小數應用", "一支筆 3.6 元，買 5 支共多少元？", "3.6 × 5 ＝ 18，共 18 元。"], ["數學科 · 分數和小數", "把 3/5 化成小數。", "3 ÷ 5 ＝ 0.6。"], ["數學科 · 分數和小數", "把 0.45 化成最簡分數。", "0.45 ＝ 45/100 ＝ 9/20。"], ["數學科 · 分數比較", "5/8 和 3/4 哪一個較大？", "3/4 ＝ 6/8，所以 3/4 較大。"], ["數學科 · 圖形", "一個三角形其中兩隻角是 50° 和 60°，第三隻角是多少度？", "180° － 50° － 60° ＝ 70°。"], ["數學科 · 圖形", "一個直角是多少度？", "90°。"], ["數學科 · 圖形", "平行四邊形有幾多對平行邊？", "2 對。"], ["數學科 · 圖形", "正方體有多少個面？", "6 個面。"], ["數學科 · 圖形", "長方體有多少條棱？", "12 條棱。"]];
+
+function bankItem(bank, index) {
+  var entry = bank[((index % bank.length) + bank.length) % bank.length];
+  return { topic: entry[0], question: entry[1], answer: entry[2] };
+}
+
+function renderAnswerArea(which) {
+  var shown = which === "chinese" ? chineseShown : mathsShown;
+  var answer = which === "chinese" ? chineseAnswer : mathsAnswer;
+  var label = which === "chinese" ? "中文題答案" : "數學題答案";
+  if (shown) {
+    setHtml(which + "-answer-area",
+      '<div class="answer-box" role="status">' + esc(answer) + "</div>" +
+      '<button type="button" class="hide-btn" id="' + which +
+      '-hide-btn" aria-expanded="true" aria-label="收起' + label + '">收起答案</button>');
+    var hideBtn = el(which + "-hide-btn");
+    if (hideBtn) hideBtn.onclick = function () {
+      if (which === "chinese") chineseShown = false; else mathsShown = false;
+      renderAnswerArea(which);
+    };
+  } else {
+    setHtml(which + "-answer-area",
+      '<button type="button" class="answer-btn" id="' + which +
+      '-reveal-btn" aria-expanded="false" aria-label="諗好未？撳我睇' +
+      label + '">諗好未？撳我睇答案</button>');
+    var revealBtn = el(which + "-reveal-btn");
+    if (revealBtn) revealBtn.onclick = function () {
+      if (which === "chinese") chineseShown = true; else mathsShown = true;
+      renderAnswerArea(which);
+    };
+  }
+}
+
+function renderQuiz(which, item) {
+  var current = which === "chinese" ? chineseQuestion : mathsQuestion;
+  if (current === item.question) return;
+  if (which === "chinese") {
+    chineseQuestion = item.question; chineseAnswer = item.answer; chineseShown = false;
+  } else {
+    mathsQuestion = item.question; mathsAnswer = item.answer; mathsShown = false;
+  }
+  setText(which + "-topic", item.topic);
+  setText(which + "-question", item.question);
+  renderAnswerArea(which);
+}
+
+/* ------------------------------------------------------------------ */
+/* XMLHttpRequest to the Hong Kong Observatory (no fetch on iOS 6)    */
+/* ------------------------------------------------------------------ */
+
+function getJson(url, done, timeoutMs) {
+  var xhr = new XMLHttpRequest();
+  var finished = false;
+  var timer = setTimeout(function () {
+    if (finished) return;
+    finished = true;
+    try { xhr.abort(); } catch (e) {}
+    done(null);
+  }, timeoutMs || 12000);
+  xhr.open("GET", url, true);
+  xhr.onreadystatechange = function () {
+    if (xhr.readyState !== 4 || finished) return;
+    finished = true;
+    clearTimeout(timer);
+    if (xhr.status < 200 || xhr.status >= 300) { done(null); return; }
+    try { done(JSON.parse(xhr.responseText)); } catch (e) { done(null); }
+  };
+  xhr.onerror = function () {
+    if (finished) return;
+    finished = true;
+    clearTimeout(timer);
+    done(null);
+  };
+  xhr.send(null);
+}
+
+/* ------------------------------------------------------------------ */
+/* Lunar dates computed OFFLINE. iOS 6 cannot connect to              */
+/* data.weather.gov.hk (its TLS/certificate setup is too new), which  */
+/* left the lunar line blank on the real iPad, so the calendar is     */
+/* built in: solar dates of every lunar month start, 2024-2036,       */
+/* "*" marking a leap month （閏月）. First entry 2024-01-11 is lunar   */
+/* 2023-12-01; months then run in sequence. Spot-checked against     */
+/* HKO: 2027-01-01 = 十一月廿四， 丙午年，馬. The HKO API remains only  */
+/* as a fallback for dates outside the table.                         */
+/* ------------------------------------------------------------------ */
+
+var LUNAR_STARTS = ("20240111 20240210 20240310 20240409 20240508 20240606 " +
+  "20240706 20240804 20240903 20241003 20241101 20241201 20241231 20250129 " +
+  "20250228 20250329 20250428 20250527 20250625 20250725* 20250823 20250922 " +
+  "20251021 20251120 20251220 20260119 20260217 20260319 20260417 20260517 " +
+  "20260615 20260714 20260813 20260911 20261010 20261109 20261209 20270108 " +
+  "20270206 20270308 20270407 20270506 20270605 20270704 20270802 20270901 " +
+  "20270930 20271029 20271128 20271228 20280126 20280225 20280326 20280425 " +
+  "20280524 20280623* 20280722 20280820 20280919 20281018 20281116 20281216 " +
+  "20290115 20290213 20290315 20290414 20290513 20290612 20290711 20290810 " +
+  "20290908 20291008 20291106 20291205 20300104 20300203 20300304 20300403 " +
+  "20300502 20300601 20300701 20300730 20300829 20300927 20301027 20301125 " +
+  "20301225 20310123 20310221 20310323 20310422* 20310521 20310620 20310719 " +
+  "20310818 20310917 20311016 20311115 20311214 20320113 20320211 20320312 " +
+  "20320410 20320509 20320608 20320707 20320806 20320905 20321004 20321103 " +
+  "20321203 20330101 20330131 20330301 20330331 20330429 20330528 20330627 " +
+  "20330726 20330825 20330923 20331023 20331122 20331222* 20340120 20340219 " +
+  "20340320 20340419 20340518 20340616 20340716 20340814 20340913 20341012 " +
+  "20341111 20341211 20350109 20350208 20350310 20350408 20350508 20350606 " +
+  "20350705 20350804 20350902 20351001 20351031 20351130 20351229 20360128 " +
+  "20360227").split(" ");
+var lunarMonths = null;
+var LUNAR_MONTH_CN = ["", "正", "二", "三", "四", "五", "六", "七", "八", "九", "十", "十一", "十二"];
+var LUNAR_DIGIT_CN = ["", "一", "二", "三", "四", "五", "六", "七", "八", "九", "十"];
+
+function buildLunarMonths() {
+  if (lunarMonths) return lunarMonths;
+  var list = [], year = 2023, month = 12, i, entry, leap;
+  for (i = 0; i < LUNAR_STARTS.length; i++) {
+    entry = LUNAR_STARTS[i];
+    leap = entry.charAt(entry.length - 1) === "*";
+    if (leap) entry = entry.substring(0, entry.length - 1);
+    if (i > 0 && !leap) {
+      month++;
+      if (month > 12) { month = 1; year++; }
+    }
+    list.push({
+      start: entry.substring(0, 4) + "-" + entry.substring(4, 6) + "-" + entry.substring(6, 8),
+      year: year, month: month, leap: leap
+    });
+  }
+  lunarMonths = list;
+  return list;
+}
+
+function lunarDayCn(day) {
+  if (day <= 10) return "初" + LUNAR_DIGIT_CN[day];
+  if (day < 20) return "十" + LUNAR_DIGIT_CN[day - 10];
+  if (day === 20) return "二十";
+  if (day < 30) return "廿" + LUNAR_DIGIT_CN[day - 20];
+  return "三十";
+}
+
+/* { lunarYear, lunarDate, month, day } or null outside the table. */
+function lunarOffline(date) {
+  var list = buildLunarMonths(), chosen = null, i;
+  for (i = 0; i < list.length; i++) {
+    if (list[i].start <= date) chosen = list[i];
+    else break;
+  }
+  if (!chosen) return null;
+  var day = diffDays(chosen.start, date) + 1;
+  if (day < 1 || day > 30) return null;
+  var pillar = ((chosen.year - 4) % 60 + 60) % 60;
+  return {
+    lunarYear: STEMS[pillar % 10] + BRANCHES[pillar % 12] + "年，" + ZODIAC[pillar % 12],
+    lunarDate: (chosen.leap ? "閏" : "") + LUNAR_MONTH_CN[chosen.month] + "月" + lunarDayCn(day),
+    month: chosen.month,
+    day: day
+  };
+}
+
+var CN_DIGIT = { "一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9 };
+
+function parseCnNumber(text) {
+  var t = text.replace(/^初/, "");
+  if (t === "正") return 1;
+  if (t.indexOf("廿") === 0) return 20 + (CN_DIGIT[t.charAt(1)] || 0);
+  if (t === "十") return 10;
+  if (t.indexOf("十") === 0) return 10 + (CN_DIGIT[t.charAt(1)] || 0);
+  if (t.charAt(t.length - 1) === "十") return (CN_DIGIT[t.charAt(0)] || 0) * 10;
+  if (t.length === 3 && t.charAt(1) === "十") {
+    return (CN_DIGIT[t.charAt(0)] || 0) * 10 + (CN_DIGIT[t.charAt(2)] || 0);
+  }
+  return CN_DIGIT[t] || null;
+}
+
+/* "十一月廿四" / "十二月初一" / "閏六月十五" -> { month, day } */
+function parseLunarDate(lunarDate) {
+  var m = lunarDate.replace(/^閏/, "").match(/^(.+?)月(.+)$/);
+  if (!m) return { month: null, day: null };
+  return { month: parseCnNumber(m[1]), day: parseCnNumber(m[2]) };
+}
+
+function lunarFor(date, done) {
+  var offline = lunarOffline(date);
+  if (offline) { done(offline); return; }
+  if (lunarCache[date]) { done(lunarCache[date]); return; }
+  /* Outside the built-in table only: ask HKO (modern browsers). */
+  getJson(HKO + "/lunardate.php?date=" + date.replace(/-/g, ""), function (data) {
+    if (!isObj(data) || !asStr(data.LunarYear) || !asStr(data.LunarDate)) { done(null); return; }
+    var parsed = parseLunarDate(data.LunarDate);
+    var info = {
+      lunarYear: data.LunarYear, lunarDate: data.LunarDate,
+      month: parsed.month, day: parsed.day
+    };
+    lunarCache[date] = info;
+    done(info);
+  });
+}
+
+/* Next vegetarian day: lunar 初一 or 十五， today included, from the
+   offline table so it works on iOS 6 with no connection at all. */
+function renderVegDay(today) {
+  var offset, date, lunar, p, when;
+  for (offset = 0; offset <= 40; offset++) {
+    date = addDays(today, offset);
+    lunar = lunarOffline(date);
+    if (!lunar) return;
+    if (lunar.day === 1 || lunar.day === 15) {
+      p = parseDateStr(date);
+      when = p.m + "月" + p.d + "日 星期" + WEEKDAYS_ZH[weekdayOf(date)] +
+        "（農曆" + lunar.lunarDate + "）";
+      setHtml("veg-day",
+        (offset === 0 ? "今日食齋：" : "下一個食齋日：") +
+        '<span class="amber">' + esc(when) + "</span>");
+      return;
+    }
+  }
+}
+
+function loadLunar(today) {
+  lunarFor(today, function (lunar) {
+    if (boardDate !== today) return;
+    if (lunar) {
+      setText("lunar-line", "農曆" + lunar.lunarDate + " " + lunar.lunarYear);
+      setText("today-lunar", "農曆" + lunar.lunarDate);
+    } else {
+      setText("lunar-line", "農曆載入唔到，撳「更新」再試。");
+    }
+  });
+  lunarFor(addDays(today, 1), function (lunar) {
+    if (boardDate !== today) return;
+    if (lunar) setText("tomorrow-lunar", "農曆" + lunar.lunarDate);
+  });
+  renderVegDay(today);
+}
+
+/* ------------------------------------------------------------------ */
+/* Kwun Tong weather from HKO: rhrread / flw / fnd / warnsum          */
+/* ------------------------------------------------------------------ */
+
+function placeValue(data, place, field) {
+  var rows = asArr(data), i;
+  for (i = 0; i < rows.length; i++) {
+    if (isObj(rows[i]) && rows[i].place === place) return asNum(rows[i][field]);
+  }
+  return null;
+}
+function placeValueAny(data, places, field) {
+  var i, v;
+  for (i = 0; i < places.length; i++) {
+    v = placeValue(data, places[i], field);
+    if (v !== null) return v;
+  }
+  return null;
+}
+function firstSentence(text) {
+  if (!text) return null;
+  var m = text.match(/^[^。]+。?/);
+  return m ? m[0].replace(/^\s+|\s+$/g, "") : text;
+}
+function shortDesc(text) {
+  var s = firstSentence(text);
+  if (!s) return null;
+  return s.replace(/。$/, "") || null;
+}
+
+function renderWeather(parts, today) {
+  var rhr = isObj(parts.rhrread) ? parts.rhrread : null;
+  if (!rhr && !parts.flw && !parts.fnd) return false;
+  hasWeather = true;
+  weatherIsLive = true;
+  var wbody = el("weather-body"), wempty = el("weather-empty");
+  if (wbody) wbody.style.display = "block";
+  if (wempty) wempty.style.display = "none";
+
+  if (rhr) {
+    var temperature = isObj(rhr.temperature) ? rhr.temperature : {};
+    var humidity = isObj(rhr.humidity) ? rhr.humidity : {};
+    var rainfall = isObj(rhr.rainfall) ? rhr.rainfall : {};
+    var recordTime = asStr(temperature.recordTime) || asStr(rhr.updateTime);
+    var record = recordTime ? recordTime.substring(11, 16) : "";
+    setText("weather-source", "香港天文台" + (record ? " · " + record : ""));
+    var tempC = placeValueAny(temperature.data, ["觀塘", "Kwun Tong"], "value");
+    setHtml("temp", (tempC === null ? "—" : String(tempC)) + '<span id="temp-unit">°C</span>');
+    var hum = placeValueAny(humidity.data, ["香港天文台", "Hong Kong Observatory"], "value");
+    setText("humidity", hum === null ? "—" : hum + "%");
+    var rain = placeValueAny(rainfall.data, ["觀塘", "Kwun Tong"], "max");
+    setText("rain", rain === null ? "—" : rain + " 毫米");
+    var uvLine = el("uv-line"), uvShown = false;
+    if (isObj(rhr.uvindex)) {
+      var first = asArr(rhr.uvindex.data)[0];
+      if (isObj(first) && asNum(first.value) !== null && asStr(first.desc)) {
+        setText("uv", asNum(first.value) + "（" + asStr(first.desc) + "）");
+        uvShown = true;
+      }
+    }
+    if (uvLine) uvLine.style.display = uvShown ? "block" : "none";
+  }
+
+  var warningsHtml = "", key, entry;
+  if (isObj(parts.warnsum)) {
+    for (key in parts.warnsum) {
+      if (!parts.warnsum.hasOwnProperty(key)) continue;
+      entry = parts.warnsum[key];
+      if (!isObj(entry) || entry.actionCode === "CANCEL") continue;
+      var name = asStr(entry.name);
+      if (!name) continue;
+      var type = asStr(entry.type);
+      var label = name;
+      if (type && type !== name && name.indexOf(type) !== 0) {
+        label = /[\u4e00-\u9fff]/.test(type + name) ? type + name : type + " " + name;
+      }
+      var severe = /紅|黑/.test(type || "") || /熱帶氣旋/.test(name) ||
+        /red|black/i.test(type || "") || /tropical cyclone/i.test(name);
+      warningsHtml += '<div class="warning ' + (severe ? "warning-severe" : "warning-normal") +
+        '" role="alert">&#9888; ' + esc(label) + "</div>";
+    }
+  }
+  setHtml("warnings", warningsHtml);
+
+  var flw = isObj(parts.flw) ? parts.flw : {};
+  var period = asStr(flw.forecastPeriod) || "";
+  var forecastLabel = /今晚及明日/.test(period) ? "今晚"
+    : /今日及今晚/.test(period) ? "今日" : "預報";
+  var forecastText = firstSentence(asStr(flw.forecastDesc));
+  setHtml("forecast", forecastText
+    ? '<span class="amber bold">' + esc(forecastLabel) + "</span> " + esc(forecastText)
+    : "");
+
+  var tomorrowHtml = "";
+  if (isObj(parts.fnd)) {
+    var tomorrowCompact = addDays(today, 1).replace(/-/g, "");
+    var forecasts = asArr(parts.fnd.weatherForecast), chosen = null, i;
+    for (i = 0; i < forecasts.length; i++) {
+      if (isObj(forecasts[i]) && forecasts[i].forecastDate === tomorrowCompact) {
+        chosen = forecasts[i]; break;
+      }
+    }
+    if (!chosen && forecasts.length && isObj(forecasts[0])) chosen = forecasts[0];
+    if (chosen) {
+      var minTemp = isObj(chosen.forecastMintemp) ? chosen.forecastMintemp : {};
+      var maxTemp = isObj(chosen.forecastMaxtemp) ? chosen.forecastMaxtemp : {};
+      var minC = asNum(minTemp.value), maxC = asNum(maxTemp.value);
+      var psr = asStr(chosen.PSR);
+      var desc = shortDesc(asStr(chosen.forecastWeather));
+      var bits = [];
+      if (minC !== null && maxC !== null) bits.push(minC + "–" + maxC + "°C");
+      if (psr) bits.push("降雨概率：" + psr);
+      if (desc) bits.push(desc);
+      tomorrowHtml = '<span class="amber bold">聽日 星期' +
+        esc(WEEKDAYS_ZH[weekdayOf(addDays(today, 1))]) + "</span> " + esc(bits.join(" · "));
+    }
+  }
+  setHtml("tomorrow-forecast", tomorrowHtml);
+
+  setText("footer-status", "最後更新 " + updatedLabel());
+  return true;
+}
+
+function updatedLabel() {
+  var now = hkNow();
+  return (now.getUTCMonth() + 1) + "月" + now.getUTCDate() + "日 " +
+    pad2(now.getUTCHours()) + ":" + pad2(now.getUTCMinutes());
+}
+
+/* ------------------------------------------------------------------ */
+/* Backup weather for iOS 6, which cannot connect to                  */
+/* data.weather.gov.hk at all. Plain-HTTP, CORS-enabled sources are   */
+/* tried next (Open-Meteo, then wttr.in); last resort is a labelled   */
+/* built-in HKO snapshot, so the panel is never blank. Live sources   */
+/* keep being retried every 5 minutes and on Refresh.                 */
+/* ------------------------------------------------------------------ */
+
+var WEATHER_SNAPSHOT = {
+  date: "2027-01-01",
+  label: "1月1日 22:02",
+  temp: "15", humidity: "54%", rain: "0 毫米",
+  warning: "紅色火災危險警告",
+  forecastLabel: "今晚",
+  forecast: "大致多雲及乾燥。明日早晚相當清涼。",
+  tomorrowLabel: "聽日 星期六",
+  tomorrow: "14–17°C · 降雨概率：低 · 大致多雲及乾燥"
+};
+
+function renderSimpleWeather(source, temp, humidity, rain, warning,
+    forecastLabel, forecast, tomorrowLabel, tomorrow, status) {
+  hasWeather = true;
+  var body = el("weather-body"), empty = el("weather-empty");
+  if (body) body.style.display = "block";
+  if (empty) empty.style.display = "none";
+  setText("weather-source", source);
+  setHtml("temp", esc(temp) + '<span id="temp-unit">°C</span>');
+  setText("humidity", humidity);
+  setText("rain", rain);
+  var uvLine = el("uv-line");
+  if (uvLine) uvLine.style.display = "none";
+  setHtml("warnings", warning
+    ? '<div class="warning warning-severe" role="alert">&#9888; ' + esc(warning) + "</div>"
+    : "");
+  setHtml("forecast", forecast
+    ? '<span class="amber bold">' + esc(forecastLabel) + "</span> " + esc(forecast)
+    : "");
+  setHtml("tomorrow-forecast", tomorrow
+    ? '<span class="amber bold">' + esc(tomorrowLabel) + "</span> " + esc(tomorrow)
+    : "");
+  setText("footer-status", status);
+}
+
+function renderSnapshot(status) {
+  var s = WEATHER_SNAPSHOT;
+  renderSimpleWeather("香港天文台快照 · " + s.label,
+    s.temp, s.humidity, s.rain, s.warning, s.forecastLabel, s.forecast,
+    s.tomorrowLabel, s.tomorrow, status);
+}
+
+function wmoDesc(code) {
+  var map = {
+    0: "晴朗", 1: "大致晴朗", 2: "部分時間多雲", 3: "陰天",
+    45: "有霧", 48: "有霧", 51: "毛毛雨", 53: "毛毛雨", 55: "毛毛雨",
+    56: "凍毛毛雨", 57: "凍毛毛雨",
+    61: "微雨", 63: "有雨", 65: "大雨",
+    66: "凍雨", 67: "凍雨",
+    71: "小雪", 73: "有雪", 75: "大雪", 77: "雪粒",
+    80: "微驟雨", 81: "驟雨", 82: "大驟雨",
+    85: "驟雪", 86: "驟雪",
+    95: "雷暴", 96: "雷暴夾冰雹", 99: "雷暴夾冰雹"
+  };
+  return map[code] || "";
+}
+
+function tryOpenMeteo(today, done) {
+  var url = "http://api.open-meteo.com/v1/forecast?latitude=22.312&longitude=114.226" +
+    "&current=temperature_2m,relative_humidity_2m,precipitation,weather_code" +
+    "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max" +
+    "&timezone=Asia%2FHong_Kong&forecast_days=3";
+  getJson(url, function (data) {
+    if (!isObj(data) || !isObj(data.current) ||
+        asNum(data.current.temperature_2m) === null) { done(false); return; }
+    var cur = data.current, daily = isObj(data.daily) ? data.daily : {};
+    var times = asArr(daily.time), ti = -1, i;
+    for (i = 0; i < times.length; i++) if (times[i] === today) ti = i;
+    function dayText(idx, withRain) {
+      if (idx < 0 || idx >= times.length) return "";
+      var bits = [], desc = wmoDesc(asNum(asArr(daily.weather_code)[idx]));
+      var minC = asNum(asArr(daily.temperature_2m_min)[idx]);
+      var maxC = asNum(asArr(daily.temperature_2m_max)[idx]);
+      var psr = asNum(asArr(daily.precipitation_probability_max)[idx]);
+      if (desc) bits.push(desc);
+      if (minC !== null && maxC !== null) {
+        bits.push(Math.round(minC) + "–" + Math.round(maxC) + "°C");
+      }
+      if (withRain && psr !== null) bits.push("降雨概率：" + Math.round(psr) + "%");
+      return bits.join(" · ");
+    }
+    var record = asStr(cur.time) ? cur.time.substring(11, 16) : "";
+    weatherIsLive = true;
+    renderSimpleWeather(
+      "Open-Meteo 後備來源" + (record ? " · " + record : ""),
+      String(Math.round(asNum(cur.temperature_2m) * 10) / 10),
+      asNum(cur.relative_humidity_2m) === null ? "—" : Math.round(asNum(cur.relative_humidity_2m)) + "%",
+      asNum(cur.precipitation) === null ? "—" : asNum(cur.precipitation) + " 毫米",
+      "",
+      "今日", dayText(ti, false) || wmoDesc(asNum(cur.weather_code)),
+      "聽日 星期" + WEEKDAYS_ZH[weekdayOf(addDays(today, 1))], dayText(ti + 1, true),
+      "最後更新 " + updatedLabel() + "（後備來源）");
+    done(true);
+  });
+}
+
+/* wttr.in only reports conditions in English; translate for display. */
+function wttrDescZh(desc) {
+  var map = {
+    "sunny": "晴朗", "clear": "晴朗", "partly cloudy": "部分時間多雲",
+    "cloudy": "多雲", "overcast": "陰天", "mist": "薄霧", "fog": "有霧",
+    "freezing fog": "凍霧", "patchy rain possible": "局部地區有雨",
+    "patchy rain nearby": "局部地區有雨", "patchy snow possible": "局部地區有雪",
+    "patchy sleet possible": "局部地區有雨夾雪",
+    "patchy freezing drizzle possible": "局部地區有凍毛毛雨",
+    "thundery outbreaks possible": "可能有雷暴",
+    "blowing snow": "吹雪", "blizzard": "暴風雪",
+    "patchy light drizzle": "局部地區有毛毛雨", "light drizzle": "毛毛雨",
+    "freezing drizzle": "凍毛毛雨", "heavy freezing drizzle": "大凍毛毛雨",
+    "patchy light rain": "局部地區有微雨", "light rain": "微雨",
+    "moderate rain at times": "間中有雨", "moderate rain": "有雨",
+    "heavy rain at times": "間中大雨", "heavy rain": "大雨",
+    "light freezing rain": "微凍雨",
+    "moderate or heavy freezing rain": "凍雨",
+    "light sleet": "微雨夾雪", "moderate or heavy sleet": "雨夾雪",
+    "patchy light snow": "局部地區有小雪", "light snow": "小雪",
+    "patchy moderate snow": "局部地區有雪", "moderate snow": "有雪",
+    "patchy heavy snow": "局部地區有大雪", "heavy snow": "大雪",
+    "ice pellets": "冰粒", "light rain shower": "微驟雨",
+    "moderate or heavy rain shower": "驟雨",
+    "torrential rain shower": "暴雨驟雨",
+    "light sleet showers": "微雨夾雪驟雨",
+    "moderate or heavy sleet showers": "雨夾雪驟雨",
+    "light snow showers": "微驟雪",
+    "moderate or heavy snow showers": "驟雪",
+    "light showers of ice pellets": "微冰粒驟雨",
+    "moderate or heavy showers of ice pellets": "冰粒驟雨",
+    "patchy light rain with thunder": "局部地區有雷雨",
+    "moderate or heavy rain with thunder": "雷雨",
+    "patchy light snow with thunder": "局部地區有雷雪",
+    "moderate or heavy snow with thunder": "雷雪"
+  };
+  var key = desc.replace(/^\s+|\s+$/g, "").toLowerCase();
+  return map[key] || desc;
+}
+
+function tryWttr(today, done) {
+  getJson("http://wttr.in/22.312,114.226?format=j1", function (data) {
+    var cur = isObj(data) ? asArr(data.current_condition)[0] : null;
+    if (!isObj(cur) || asNum(cur.temp_C) === null) { done(false); return; }
+    var days = asArr(data.weather);
+    function findDay(date) {
+      var i;
+      for (i = 0; i < days.length; i++) {
+        if (isObj(days[i]) && days[i].date === date) return days[i];
+      }
+      return null;
+    }
+    function dayText(day) {
+      if (!day) return "";
+      var bits = [], noon = asArr(day.hourly)[4];
+      if (isObj(noon) && isObj(asArr(noon.weatherDesc)[0])) {
+        var desc = asStr(asArr(noon.weatherDesc)[0].value);
+        if (desc) bits.push(wttrDescZh(desc));
+      }
+      if (asNum(day.mintempC) !== null && asNum(day.maxtempC) !== null) {
+        bits.push(asNum(day.mintempC) + "–" + asNum(day.maxtempC) + "°C");
+      }
+      return bits.join(" · ");
+    }
+    var curDesc = isObj(asArr(cur.weatherDesc)[0])
+      ? asStr(asArr(cur.weatherDesc)[0].value) : null;
+    weatherIsLive = true;
+    renderSimpleWeather(
+      "wttr.in 後備來源",
+      String(asNum(cur.temp_C)),
+      asNum(cur.humidity) === null ? "—" : asNum(cur.humidity) + "%",
+      asNum(cur.precipMM) === null ? "—" : asNum(cur.precipMM) + " 毫米",
+      "",
+      "今日", dayText(findDay(today)) || (curDesc ? wttrDescZh(curDesc) : ""),
+      "聽日 星期" + WEEKDAYS_ZH[weekdayOf(addDays(today, 1))],
+      dayText(findDay(addDays(today, 1))),
+      "最後更新 " + updatedLabel() + "（後備來源）");
+    done(true);
+  });
+}
+
+function setRefreshing(on) {
+  var btn = el("refresh-btn");
+  if (btn) {
+    btn.disabled = on;
+    btn.innerHTML = on ? "更新中…" : "&#8635; 更新";
+  }
+  if (on) setText("footer-status", "更新中…");
+}
+
+function loadWeather(manual) {
+  if (weatherLoading) return;
+  weatherLoading = true;
+  if (manual) setRefreshing(true);
+  var today = dateStrOf(hkNow());
+  var parts = { rhrread: null, flw: null, fnd: null, warnsum: null };
+  var pending = 4;
+  function finish() {
+    weatherLoading = false;
+    if (manual) setRefreshing(false);
+  }
+  function one(name) {
+    return function (data) {
+      parts[name] = data;
+      pending--;
+      if (pending !== 0) return;
+      if (renderWeather(parts, today)) { finish(); return; }
+      /* HKO unreachable (the iOS 6 case): plain-HTTP backups, then
+         the labelled snapshot. Never leave the panel blank. */
+      tryOpenMeteo(today, function (ok) {
+        if (ok) { finish(); return; }
+        tryWttr(today, function (ok2) {
+          if (!ok2) {
+            if (weatherIsLive) {
+              setText("footer-status", "未能更新，顯示上次資料");
+            } else {
+              renderSnapshot("即時天氣未能載入，顯示 " +
+                WEATHER_SNAPSHOT.label + " 快照，撳「更新」再試");
+            }
+          }
+          finish();
+        });
+      });
+    };
+  }
+  getJson(HKO + "/weather.php?dataType=rhrread&lang=tc", one("rhrread"));
+  getJson(HKO + "/weather.php?dataType=flw&lang=tc", one("flw"));
+  getJson(HKO + "/weather.php?dataType=fnd&lang=tc", one("fnd"));
+  getJson(HKO + "/weather.php?dataType=warnsum&lang=tc", one("warnsum"));
+}
+
+/* ------------------------------------------------------------------ */
+/* Bus ETAs from the KMB open API (data.etabus.gov.hk). Stop IDs and  */
+/* directions checked against the route-stop lists:                   */
+/* 93K inbound to Tsui Lam, Wo Lok Estate seq 26;                     */
+/* 93A inbound to Po Lam via Tsui Lam, Wo Lok Estate seq 4;           */
+/* 28B outbound to Kai Tak (Kai Ching Estate), Wo Lok Estate seq 12;  */
+/* 3D inbound to Tsz Wan Shan (Central), Yue Man Square terminus      */
+/* seq 1. The ETA endpoint can return both directions for one stop,   */
+/* so entries are filtered by dir and seq.                            */
+/* Source chain, like the weather: HTTPS direct, plain-HTTP direct    */
+/* (the API serves both with CORS, which is what iOS 6 needs), then   */
+/* CORS-proxy backups. All failing shows a message, never a blank.    */
+/* ------------------------------------------------------------------ */
+
+var BUS_ROUTES = [
+  { route: "93K", dir: "I", seq: 26, stopId: "072046BF00257739" },
+  { route: "93A", dir: "I", seq: 4, stopId: "11EC0BEF4F8781A9" },
+  { route: "28B", dir: "O", seq: 12, stopId: "6CEE063506576EDB" },
+  { route: "3D", dir: "I", seq: 1, stopId: "38F4F6A39C28DEB5" }
+];
+var busCache = [null, null, null, null]; /* per route: [{ms, time, rmk}] or {note} */
+var busLoading = false;
+
+function busUrls(cfg) {
+  var path = "/v1/transport/kmb/eta/" + cfg.stopId + "/" + cfg.route + "/1";
+  var httpsUrl = "https://data.etabus.gov.hk" + path;
+  return [
+    httpsUrl,
+    "http://data.etabus.gov.hk" + path,
+    "http://api.allorigins.win/raw?url=" + encodeURIComponent(httpsUrl),
+    "http://api.codetabs.com/v1/proxy?quest=" + encodeURIComponent(httpsUrl)
+  ];
+}
+
+/* "2027-01-01T23:54:53+08:00" -> epoch ms, parsed by hand because
+   iOS 6 Date.parse cannot be trusted with ISO strings. */
+function parseEtaMs(text) {
+  var m = String(text).match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})/);
+  if (!m) return null;
+  return Date.UTC(parseInt(m[1], 10), parseInt(m[2], 10) - 1, parseInt(m[3], 10),
+    parseInt(m[4], 10), parseInt(m[5], 10), parseInt(m[6], 10)) - 8 * 60 * 60 * 1000;
+}
+
+function busEntries(cfg, data) {
+  if (!isObj(data) || !(data.data instanceof Array)) return null;
+  var rows = [], i, row, ms;
+  for (i = 0; i < data.data.length; i++) {
+    row = data.data[i];
+    if (!isObj(row) || row.dir !== cfg.dir) continue;
+    if (asNum(row.seq) !== null && asNum(row.seq) !== cfg.seq) continue;
+    ms = row.eta ? parseEtaMs(row.eta) : null;
+    rows.push({
+      etaSeq: asNum(row.eta_seq) || 99,
+      ms: ms,
+      time: ms === null ? "" : String(row.eta).substring(11, 16),
+      rmk: asStr(row.rmk_tc) || ""
+    });
+  }
+  rows.sort(function (a, b) { return a.etaSeq - b.etaSeq; });
+  var timed = [], note = "";
+  for (i = 0; i < rows.length; i++) {
+    if (rows[i].ms !== null) timed.push(rows[i]);
+    else if (!note && rows[i].rmk) note = rows[i].rmk;
+  }
+  if (timed.length) return timed;
+  return { note: note || "暫無班次" };
+}
+
+function busRmkHtml(rmk) {
+  if (!rmk) return "";
+  var cls = rmk.indexOf("最後") >= 0 || rmk.indexOf("尾班") >= 0
+    ? "bus-rmk-final" : "bus-rmk";
+  return ' <span class="' + cls + '">（' + esc(rmk) + "）</span>";
+}
+
+function busWaitText(entry) {
+  var mins = Math.floor((entry.ms - new Date().getTime()) / 60000);
+  if (mins < 1) return '<span class="bus-mins">即將到站</span>';
+  return '<span class="bus-mins">' + mins + ' 分鐘</span> ' +
+    '<span class="bus-time">（' + esc(entry.time) + "）</span>";
+}
+
+function renderBusCard(index) {
+  var cache = busCache[index];
+  if (!cache) return;
+  if (!(cache instanceof Array)) {
+    setHtml("bus-eta-" + index, '<span class="amber bold">' + esc(cache.note) + "</span>");
+    setHtml("bus-next-" + index, "未有到站時間");
+    return;
+  }
+  setHtml("bus-eta-" + index,
+    "下班 " + busWaitText(cache[0]) + busRmkHtml(cache[0].rmk));
+  if (cache.length > 1) {
+    var mins = Math.floor((cache[1].ms - new Date().getTime()) / 60000);
+    setHtml("bus-next-" + index,
+      "再下一班 " + (mins < 1 ? "即將到站" : mins + " 分鐘") +
+      "（" + esc(cache[1].time) + "）" + busRmkHtml(cache[1].rmk));
+  } else {
+    setHtml("bus-next-" + index, "");
+  }
+}
+
+function loadBus() {
+  if (busLoading) return;
+  busLoading = true;
+  var pending = BUS_ROUTES.length;
+  var succeeded = 0;
+  function routeDone(index, entries) {
+    if (entries) {
+      succeeded++;
+      busCache[index] = entries;
+      renderBusCard(index);
+    } else if (!busCache[index]) {
+      setHtml("bus-eta-" + index, '<span class="amber bold">載入唔到</span>');
+      setHtml("bus-next-" + index, "");
+    }
+    pending--;
+    if (pending !== 0) return;
+    busLoading = false;
+    var empty = el("bus-empty");
+    if (succeeded > 0) {
+      if (empty) empty.style.display = "none";
+      var now = hkNow();
+      setText("bus-updated", "· 更新 " +
+        pad2(now.getUTCHours()) + ":" + pad2(now.getUTCMinutes()));
+    } else if (!busCache[0] && !busCache[1] && !busCache[2] && !busCache[3]) {
+      if (empty) empty.style.display = "block";
+      setText("bus-updated", "");
+    } else {
+      setText("bus-updated", "· 未能更新，顯示上次資料");
+    }
+  }
+  function trySource(index, urls, at) {
+    if (at >= urls.length) { routeDone(index, null); return; }
+    getJson(urls[at], function (data) {
+      var entries = busEntries(BUS_ROUTES[index], data);
+      if (entries) routeDone(index, entries);
+      else trySource(index, urls, at + 1);
+    }, 8000);
+  }
+  var i;
+  for (i = 0; i < BUS_ROUTES.length; i++) {
+    trySource(i, busUrls(BUS_ROUTES[i]), 0);
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Day render + wiring                                                 */
+/* ------------------------------------------------------------------ */
+
+function renderDay(today) {
+  boardDate = today;
+  renderAlmanac("today", almanacFor(today));
+  renderAlmanac("tomorrow", almanacFor(addDays(today, 1)));
+  var dayNumber = diffDays(ANCHOR_DATE, today);
+  renderQuiz("chinese", bankItem(CHINESE_BANK, dayNumber));
+  renderQuiz("maths", bankItem(MATHS_BANK, dayNumber + 29));
+  loadLunar(today);
+}
+
+function renderOnline() {
+  var online = navigator.onLine;
+  setText("online-label", online ? "已連線" : "未連線");
+  var dot = el("online-dot");
+  if (dot) dot.style.background = online ? "#34d399" : "#ff8a7a";
+}
+
+/* On a modern browser, offer this very page as one downloadable .html
+   file to send to the old iPad. Hidden where Blob download is absent
+   (including iOS 6 itself, which just runs the board). */
+function wireDownload() {
+  var btn = el("download-btn");
+  if (!btn) return;
+  if (typeof Blob === "undefined" || !window.URL || !URL.createObjectURL) return;
+  btn.style.display = "block";
+  btn.onclick = function () {
+    var html = "<!doctype html>\n" + document.documentElement.outerHTML;
+    var blob = new Blob([html], { type: "text/html;charset=utf-8" });
+    var a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "資訊板-iOS6單檔版.html";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 4000);
+  };
+}
+
+function init() {
+  if (window.__boardStarted) return;
+  window.__boardStarted = true;
+  renderDay(dateStrOf(hkNow()));
+  renderClock();
+  renderOnline();
+  wireDownload();
+  /* Same-day snapshot first, so weather is visible immediately even
+     if every live source then fails; live data replaces it. */
+  if (WEATHER_SNAPSHOT.date === boardDate) {
+    renderSnapshot("載入即時天氣中…");
+  }
+  loadWeather(false);
+  loadBus();
+  setInterval(renderClock, 1000);
+  setInterval(function () { loadWeather(false); }, 5 * 60 * 1000);
+  setInterval(loadBus, 60 * 1000);
+  /* Keep the minute counts honest between fetches. */
+  setInterval(function () {
+    var i;
+    for (i = 0; i < BUS_ROUTES.length; i++) renderBusCard(i);
+  }, 30 * 1000);
+  if (window.addEventListener) {
+    window.addEventListener("online", renderOnline, false);
+    window.addEventListener("offline", renderOnline, false);
+  }
+  var btn = el("refresh-btn");
+  if (btn) btn.onclick = function () {
+    loadWeather(true);
+    loadBus();
+    loadLunar(boardDate);
+  };
+}
+
+init();
+</script>
+</body>
+</html>
